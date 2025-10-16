@@ -48,16 +48,16 @@ fix_video() {
     local input_file="$1"
     local filename=$(basename "$input_file")
     local output_file="${OUTPUT_DIR}/${filename}"
-    
+
     echo -e "${YELLOW}Обработка: ${filename}${NC}"
-    
+
     # Исправление с помощью ffmpeg
     # -err_detect ignore_err - игнорировать ошибки
     # -fflags +genpts - генерировать presentation timestamps
     # -i - входной файл
     # -c copy - копировать потоки без перекодирования (быстро)
     # -y - перезаписывать выходной файл без запроса
-    
+
     if ffmpeg -err_detect ignore_err -fflags +genpts -i "$input_file" \
         -c copy -movflags +faststart "$output_file" -y -loglevel error -stats 2>&1; then
         echo -e "${GREEN}✓ Успешно: ${filename}${NC}"
@@ -80,28 +80,29 @@ fix_video() {
 # Функция для получения списка файлов
 get_files() {
     local pattern="$1"
-    local files=()
-    
+
     if [ -z "$pattern" ]; then
         # Если паттерн не указан, ищем все поддерживаемые форматы
         for ext in "${SUPPORTED_FORMATS[@]}"; do
-            for file in *."$ext" *."${ext^^}"; do
-                [ -f "$file" ] && files+=("$file")
+            # Поддержка расширений в нижнем и верхнем регистре
+            local ext_upper=$(echo "$ext" | tr '[:lower:]' '[:upper:]')
+            shopt -s nullglob 2>/dev/null || true
+            for file in *."$ext" *."$ext_upper"; do
+                [ -f "$file" ] && printf '%s\n' "$file"
             done
+            shopt -u nullglob 2>/dev/null || true
         done
     elif [ -f "$pattern" ]; then
         # Если это конкретный файл
-        files=("$pattern")
+        printf '%s\n' "$pattern"
     else
         # Если это маска или паттерн
-        shopt -s nullglob
+        shopt -s nullglob 2>/dev/null || true
         for file in $pattern; do
-            [ -f "$file" ] && files+=("$file")
+            [ -f "$file" ] && printf '%s\n' "$file"
         done
-        shopt -u nullglob
+        shopt -u nullglob 2>/dev/null || true
     fi
-    
-    echo "${files[@]}"
 }
 
 # Обработка аргументов
@@ -111,7 +112,10 @@ if [ "$1" == "-h" ] || [ "$1" == "--help" ]; then
 fi
 
 # Получение списка файлов для обработки
-FILES=($(get_files "$1"))
+FILES=()
+while IFS= read -r file; do
+    [ -n "$file" ] && FILES+=("$file")
+done < <(get_files "$1")
 
 if [ ${#FILES[@]} -eq 0 ]; then
     echo -e "${RED}Ошибка: Видеофайлы не найдены${NC}"
