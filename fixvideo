@@ -1,0 +1,151 @@
+#!/bin/bash
+
+# Утилита для автоматического исправления ошибок в видеофайлах
+# Использование: fixvideo [файл|маска]
+
+set -e
+
+# Цвета для вывода
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+NC='\033[0m' # No Color
+
+# Поддерживаемые форматы видео
+SUPPORTED_FORMATS=("mp4" "avi" "mkv" "mov" "flv" "wmv" "webm" "m4v" "mpg" "mpeg")
+
+# Директория для исправленных файлов
+OUTPUT_DIR="fixed"
+
+# Проверка наличия ffmpeg
+if ! command -v ffmpeg &> /dev/null; then
+    echo -e "${RED}Ошибка: ffmpeg не установлен${NC}"
+    echo "Установите ffmpeg: sudo apt install ffmpeg (Debian/Ubuntu) или sudo yum install ffmpeg (RHEL/CentOS)"
+    exit 1
+fi
+
+# Функция для вывода справки
+show_help() {
+    echo "Использование: fixvideo [ОПЦИИ] [ФАЙЛ|МАСКА]"
+    echo ""
+    echo "Автоматическое исправление ошибок в видеофайлах"
+    echo ""
+    echo "Опции:"
+    echo "  -h, --help     Показать эту справку"
+    echo ""
+    echo "Примеры:"
+    echo "  fixvideo               # Обработать все видеофайлы в текущей директории"
+    echo "  fixvideo video.mp4     # Обработать конкретный файл"
+    echo "  fixvideo *.mp4         # Обработать все MP4 файлы"
+    echo "  fixvideo vacation_*    # Обработать файлы по маске"
+    echo ""
+    echo "Поддерживаемые форматы: ${SUPPORTED_FORMATS[*]}"
+    echo "Исправленные файлы сохраняются в директорию './fixed/'"
+}
+
+# Функция для исправления видеофайла
+fix_video() {
+    local input_file="$1"
+    local filename=$(basename "$input_file")
+    local output_file="${OUTPUT_DIR}/${filename}"
+    
+    echo -e "${YELLOW}Обработка: ${filename}${NC}"
+    
+    # Исправление с помощью ffmpeg
+    # -err_detect ignore_err - игнорировать ошибки
+    # -fflags +genpts - генерировать presentation timestamps
+    # -i - входной файл
+    # -c copy - копировать потоки без перекодирования (быстро)
+    # -y - перезаписывать выходной файл без запроса
+    
+    if ffmpeg -err_detect ignore_err -fflags +genpts -i "$input_file" \
+        -c copy -movflags +faststart "$output_file" -y -loglevel error -stats 2>&1; then
+        echo -e "${GREEN}✓ Успешно: ${filename}${NC}"
+        return 0
+    else
+        echo -e "${RED}✗ Ошибка при обработке: ${filename}${NC}"
+        # Если копирование не удалось, пробуем перекодировать
+        echo -e "${YELLOW}  Пробую перекодирование...${NC}"
+        if ffmpeg -err_detect ignore_err -fflags +genpts -i "$input_file" \
+            -c:v libx264 -crf 23 -c:a aac -movflags +faststart "$output_file" -y -loglevel error -stats 2>&1; then
+            echo -e "${GREEN}✓ Успешно (с перекодированием): ${filename}${NC}"
+            return 0
+        else
+            echo -e "${RED}✗ Не удалось исправить: ${filename}${NC}"
+            return 1
+        fi
+    fi
+}
+
+# Функция для получения списка файлов
+get_files() {
+    local pattern="$1"
+    local files=()
+    
+    if [ -z "$pattern" ]; then
+        # Если паттерн не указан, ищем все поддерживаемые форматы
+        for ext in "${SUPPORTED_FORMATS[@]}"; do
+            for file in *."$ext" *."${ext^^}"; do
+                [ -f "$file" ] && files+=("$file")
+            done
+        done
+    elif [ -f "$pattern" ]; then
+        # Если это конкретный файл
+        files=("$pattern")
+    else
+        # Если это маска или паттерн
+        shopt -s nullglob
+        for file in $pattern; do
+            [ -f "$file" ] && files+=("$file")
+        done
+        shopt -u nullglob
+    fi
+    
+    echo "${files[@]}"
+}
+
+# Обработка аргументов
+if [ "$1" == "-h" ] || [ "$1" == "--help" ]; then
+    show_help
+    exit 0
+fi
+
+# Получение списка файлов для обработки
+FILES=($(get_files "$1"))
+
+if [ ${#FILES[@]} -eq 0 ]; then
+    echo -e "${RED}Ошибка: Видеофайлы не найдены${NC}"
+    echo "Используйте 'fixvideo --help' для справки"
+    exit 1
+fi
+
+echo -e "${GREEN}Найдено файлов для обработки: ${#FILES[@]}${NC}"
+echo ""
+
+# Создание директории для исправленных файлов
+mkdir -p "$OUTPUT_DIR"
+
+# Счетчики
+total=${#FILES[@]}
+success=0
+failed=0
+
+# Обработка каждого файла
+for file in "${FILES[@]}"; do
+    if fix_video "$file"; then
+        ((success++))
+    else
+        ((failed++))
+    fi
+    echo ""
+done
+
+# Итоговая статистика
+echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo -e "Всего обработано: $total"
+echo -e "${GREEN}Успешно: $success${NC}"
+if [ $failed -gt 0 ]; then
+    echo -e "${RED}Ошибок: $failed${NC}"
+fi
+echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo -e "Исправленные файлы находятся в: ${GREEN}./${OUTPUT_DIR}/${NC}"
